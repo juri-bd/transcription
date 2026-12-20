@@ -9,6 +9,7 @@ import VideoView from './VideoView';
 import { createDocument } from './documentExport';
 import ExportDialog from './ExportDialog';
 import ProjectLibrary from './ProjectLibrary';
+import EditableProjectName from './EditableProjectName';
 import { useProjectAutosave, type Language, type Status, type Project, type ProjectData } from './projects';
 import { exportFormats, type ExportFormat, type ExportSettings } from './exportOptions';
 import { defaultCaptionLayout, type CaptionLayout } from './captionLayout';
@@ -72,7 +73,8 @@ function exportLines(segments: Segment[], includeTimestamps: boolean) {
 }
 
 export default function App() {
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectTitle, setProjectTitle] = useState<{ id: string; name: string } | null>(null);
+  const projectId = projectTitle?.id ?? null;
   const [projectBusy, setProjectBusy] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [filePath, setFilePath] = useState('');
@@ -174,7 +176,7 @@ export default function App() {
 
   const applyProject = useCallback((project: Project | null) => {
     runId.current += 1;
-    setProjectId(project?.id ?? null);
+    setProjectTitle(project ? { id: project.id, name: project.name } : null);
     setFilePath(project?.filePath ?? '');
     const data = project?.state;
     if (data) {
@@ -294,6 +296,18 @@ export default function App() {
       projectBusyRef.current = false;
       setProjectBusy(false);
     }
+  }
+
+  async function renameSavedProject(id: string, name: string) {
+    const savedName = await invoke<string>('rename_project', { id, name });
+    setProjectTitle((current) => current?.id === id ? { id, name: savedName } : current);
+    return savedName;
+  }
+
+  async function renameActiveProject(name: string) {
+    if (!projectId) return;
+    try { await renameSavedProject(projectId, name); }
+    catch (reason) { setError(String(reason)); }
   }
 
   async function deleteSavedProject(id: string) {
@@ -553,7 +567,7 @@ export default function App() {
     <main className={workspace ? 'workspace' : 'setup-screen'}>
       <header className="app-toolbar">
         <div className="toolbar-title">
-          <h1 title={workspace ? filePath : undefined}>{workspace ? fileName(filePath) : 'Transcription'}</h1>
+          <h1>{projectTitle ? <EditableProjectName key={projectTitle.id} name={projectTitle.name} disabled={projectBusy} onRename={renameActiveProject} /> : 'Transcription'}</h1>
           {workspace && <span className="toolbar-language">{language === 'nl' ? 'Dutch' : language === 'en' ? 'English' : 'Auto'}</span>}
           {workspace && <div className="history-actions" role="group" aria-label="Edit history">
             <button type="button" aria-label="Undo" title="Undo (⌘Z / Ctrl+Z)" disabled={!historyEnabled || !canUndo} onClick={undo}>↶</button>
@@ -596,7 +610,7 @@ export default function App() {
           {filePath ? (
             <div className={`drop-zone has-file${dragging ? ' dragging' : ''}`}>
               <span className="file-icon" aria-hidden="true">✓</span>
-              <h2 className="drop-title" title={filePath}>{fileName(filePath)}</h2>
+              <h2 className="drop-title" title={filePath}>{projectTitle?.name ?? fileName(filePath)}</h2>
               <p className="drop-description">
                 {status === 'cancelled' ? 'Transcription cancelled. You can try again.' : status === 'completed' ? 'No speech was transcribed.' : 'Choose the spoken language to get started.'}
               </p>
@@ -693,7 +707,7 @@ export default function App() {
       {error && <p className="message error" role="alert">{error}</p>}
       {saveError && <p className="message error" role="alert">{saveError}</p>}
       {notice && <p className="message" role="status">{notice}</p>}
-      {libraryOpen && <ProjectLibrary activeId={projectId} busy={running || exporting || projectBusy} onClose={() => setLibraryOpen(false)} onOpen={openSavedProject} onDelete={deleteSavedProject} />}
+      {libraryOpen && <ProjectLibrary activeId={projectId} busy={running || exporting || projectBusy} onClose={() => setLibraryOpen(false)} onOpen={openSavedProject} onDelete={deleteSavedProject} onRename={renameSavedProject} />}
       {exportDialogOpen && (
         <ExportDialog
           fileName={fileName(filePath)}

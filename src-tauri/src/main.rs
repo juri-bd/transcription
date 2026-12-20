@@ -19,6 +19,12 @@ fn main() {
         .manage(ProcessingState::default())
         .manage(PreparedExports::default())
         .manage(ProjectStore::default())
+        .setup(|app| {
+            if !cfg!(debug_assertions) {
+                process::set_runtime_dir(app.path().app_data_dir()?.join("runtime"));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             transcription::start_transcription,
             transcription::cancel_transcription,
@@ -35,6 +41,7 @@ fn main() {
             projects::open_project,
             projects::restore_project,
             projects::save_project,
+            projects::rename_project,
             projects::delete_project,
         ])
         .build(tauri::generate_context!())

@@ -1,5 +1,5 @@
 use crate::diarization::{align_transcript, detect_speakers, speaker_at, TimedSegment};
-use crate::process::{command, run_process, ProcessingState};
+use crate::process::{command, run_process, runtime_dir, ProcessingState};
 use serde::Serialize;
 use std::path::Path;
 use tauri::{ipc::Channel, State};
@@ -101,8 +101,7 @@ fn transcribe(
         return Err("Select an audio or video file.".into());
     }
 
-    let model =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../models/ggml-large-v3-turbo-q5_0.bin");
+    let model = runtime_dir().join("models/ggml-large-v3-turbo-q5_0.bin");
     if !model.is_file() {
         return Err(format!("Whisper model not found at {}", model.display()));
     }

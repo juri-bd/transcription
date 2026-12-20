@@ -20,6 +20,8 @@ const LAST_FILE: &str = "last-project.json";
 struct ProjectDocument {
     version: u32,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media_name: Option<String>,
     updated_at: u64,
     media_size: u64,
     state: Value,
@@ -134,9 +136,12 @@ fn project_record(
     directory: &Path,
     document: ProjectDocument,
 ) -> Result<Project, String> {
-    let file_path = managed_media(directory, &document.name)?
-        .to_string_lossy()
-        .into_owned();
+    let file_path = managed_media(
+        directory,
+        document.media_name.as_deref().unwrap_or(&document.name),
+    )?
+    .to_string_lossy()
+    .into_owned();
     Ok(Project {
         id,
         name: document.name,
@@ -184,6 +189,7 @@ impl ProjectStore {
         }
         let document = ProjectDocument {
             version: VERSION,
+            media_name: Some(name.clone()),
             name,
             updated_at: now(),
             media_size: size,
@@ -265,6 +271,24 @@ impl ProjectStore {
         document.state = state;
         document.updated_at = now();
         write_json(&directory.join(PROJECT_FILE), &document)
+    }
+
+    fn rename(&self, root: &Path, id: &str, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a project name.".into());
+        }
+        let _lock = self.0.lock().unwrap();
+        let directory = project_dir(root, id)?;
+        let mut document = read_document(&directory)?;
+        // Older projects used the display name to locate the imported media.
+        if document.media_name.is_none() {
+            document.media_name = Some(document.name.clone());
+        }
+        document.name = name.to_owned();
+        document.updated_at = now();
+        write_json(&directory.join(PROJECT_FILE), &document)?;
+        Ok(document.name)
     }
 
     fn delete(&self, root: &Path, id: &str) -> Result<(), String> {
@@ -349,6 +373,16 @@ pub fn save_project(
 }
 
 #[tauri::command(async)]
+pub fn rename_project(
+    id: String,
+    name: String,
+    app: AppHandle,
+    store: State<'_, ProjectStore>,
+) -> Result<String, String> {
+    store.rename(&root(&app)?, &id, &name)
+}
+
+#[tauri::command(async)]
 pub fn delete_project(
     id: String,
     app: AppHandle,
@@ -386,7 +420,33 @@ mod tests {
             .import(&root, &original, json!({"status":"ready","segments":[]}))
             .unwrap();
         assert_eq!(store.last(&root).unwrap().unwrap().id, second.id);
+        // Simulate a project created before display names were editable.
+        let document_path = project_dir(&root, &first.id).unwrap().join(PROJECT_FILE);
+        let mut legacy: Value = read_json(&document_path).unwrap();
+        legacy.as_object_mut().unwrap().remove("mediaName");
+        write_json(&document_path, &legacy).unwrap();
+        assert_eq!(
+            store
+                .rename(&root, &first.id, "  Interview notes  ")
+                .unwrap(),
+            "Interview notes"
+        );
+        assert!(store.rename(&root, &first.id, "  ").is_err());
+        assert_eq!(store.last(&root).unwrap().unwrap().id, second.id);
+        store.save(&root, &first.id, data.clone()).unwrap();
         let reopened = store.open(&root, &first.id).unwrap();
+        assert_eq!(reopened.name, "Interview notes");
+        assert_eq!(reopened.file_path, first.file_path);
+        assert_eq!(
+            store
+                .list(&root)
+                .unwrap()
+                .iter()
+                .find(|project| project.id == first.id)
+                .unwrap()
+                .name,
+            "Interview notes"
+        );
         assert_eq!(reopened.state, data);
         assert_eq!(store.last(&root).unwrap().unwrap().id, first.id);
         assert_eq!(store.list(&root).unwrap().len(), 2);

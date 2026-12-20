@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { ProjectSummary } from './projects';
+import EditableProjectName from './EditableProjectName';
 
 type Props = {
   activeId: string | null;
@@ -8,6 +9,7 @@ type Props = {
   onClose: () => void;
   onOpen: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onRename: (id: string, name: string) => Promise<string>;
 };
 
 function mediaSize(bytes: number) {
@@ -22,7 +24,7 @@ function projectStatus(project: ProjectSummary) {
   return 'Ready';
 }
 
-export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDelete }: Props) {
+export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDelete, onRename }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -58,6 +60,19 @@ export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDele
     }
   }
 
+  async function rename(id: string, name: string) {
+    setWorking(true);
+    setError('');
+    try {
+      const savedName = await onRename(id, name);
+      setProjects((current) => current?.map((project) => project.id === id ? { ...project, name: savedName, updatedAt: Date.now() } : project) ?? []);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setWorking(false);
+    }
+  }
+
   async function remove(id: string) {
     setWorking(true);
     setError('');
@@ -86,10 +101,11 @@ export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDele
         {projects?.length === 0 && <p className="project-empty">Your imported files and transcriptions will appear here.</p>}
         {projects?.map((project) => (
           <div className={`project-row${project.id === activeId ? ' active' : ''}`} key={project.id}>
-            <button type="button" className="project-open" disabled={working || busy} onClick={() => void open(project.id)}>
-              <span className="project-name" title={project.name}>{project.name}</span>
+            <div className="project-info">
+              <EditableProjectName name={project.name} disabled={working} onRename={(name) => rename(project.id, name)} />
               <span className="project-details">{project.id === activeId ? 'Open' : projectStatus(project)} · {mediaSize(project.mediaSize)} · {new Date(project.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-            </button>
+            </div>
+            <button type="button" className="project-open" disabled={working || busy} onClick={() => void open(project.id)} aria-label={`Open ${project.name}`}>Open</button>
             {confirmId === project.id ? (
               <div className="project-delete-confirm">
                 <span>Delete project and local media copy?</span>

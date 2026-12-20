@@ -118,6 +118,11 @@ h1 {
 .toolbar-title { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .workspace .toolbar-title { flex: 0 1 auto; max-width: 32%; }
 .toolbar-title h1 { font-size: 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toolbar-title .editable-project-name { font: inherit; letter-spacing: inherit; }
+.editable-project-name { min-width: 0; max-width: 100%; color: inherit; border: 1px solid transparent; border-radius: 4px; background: transparent; padding: 1px 3px; text-align: left; }
+button.editable-project-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.editable-project-name:hover:not(:disabled) { background: #e7edf4; cursor: text; }
+input.editable-project-name { width: 100%; min-width: 80px; background: white; border-color: #9ab7de; outline-color: #2863b9; font: inherit; }
 .toolbar-language { color: #6a737b; font-size: 11px; flex-shrink: 0; }
 .history-actions { display: flex; align-items: center; align-self: center; gap: 3px; flex-shrink: 0; }
 .history-actions button { padding: 1px 5px; font-size: 17px; line-height: 1.25; }
@@ -490,8 +495,9 @@ button.project-close { padding: 0 8px; line-height: 1.25; border: 0; background:
 .project-list { display: grid; gap: 5px; overflow: auto; min-height: 0; max-height: min(55vh, 460px); }
 .project-row { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; border: 1px solid #e1e6ea; border-radius: 7px; padding: 4px; background: #fafbfc; }
 .project-row.active { border-color: #9ab7de; background: #edf4ff; }
-button.project-open { display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: 0; gap: 2px; padding: 7px 8px; border: 0; background: transparent; text-align: left; }
-.project-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.project-info { display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: 0; gap: 2px; padding: 6px 8px; }
+.project-info .editable-project-name { font-size: 13px; font-weight: 600; }
+button.project-open { padding: 5px 9px; font-size: 12px; }
 .project-details { font-size: 11px; color: #64707a; font-weight: 400; white-space: normal; }
 button.project-delete { padding: 5px 9px; font-size: 12px; color: #a52e2e; }
 .project-delete-confirm { flex-basis: 100%; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px; padding: 3px 4px; font-size: 11px; color: #64707a; }

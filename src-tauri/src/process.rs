@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     thread,
     time::Duration,
 };
@@ -55,12 +55,33 @@ impl ProcessingState {
     }
 }
 
+static RUNTIME_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_runtime_dir(path: PathBuf) {
+    let _ = RUNTIME_DIR.set(path);
+}
+
+pub fn runtime_dir() -> PathBuf {
+    if let Some(path) = RUNTIME_DIR.get() {
+        return path.clone();
+    }
+    #[cfg(any(debug_assertions, test))]
+    return Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    #[cfg(not(any(debug_assertions, test)))]
+    panic!("Application runtime directory has not been initialized");
+}
+
 pub fn command(name: &str) -> Command {
     // Tauri launched from a terminal inherits PATH. Homebrew is also supported
     // when the app is launched directly on macOS.
     let mut program = PathBuf::from(name);
     #[cfg(target_os = "macos")]
-    for directory in ["/opt/homebrew/bin", "/usr/local/bin"] {
+    for directory in [
+        "/opt/homebrew/opt/ffmpeg-full/bin",
+        "/usr/local/opt/ffmpeg-full/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+    ] {
         let candidate = Path::new(directory).join(name);
         if candidate.is_file() {
             program = candidate;

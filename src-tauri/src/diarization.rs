@@ -1,4 +1,4 @@
-use crate::process::{command, run_process, ProcessingState};
+use crate::process::{command, run_process, runtime_dir, ProcessingState};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -54,17 +54,13 @@ struct Word {
     text: String,
 }
 
-fn project_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
-}
-
 fn diarizer() -> PathBuf {
     let name = if cfg!(windows) {
         "sherpa-onnx-offline-speaker-diarization.exe"
     } else {
         "sherpa-onnx-offline-speaker-diarization"
     };
-    let local = project_root().join("tools/sherpa-onnx/bin").join(name);
+    let local = runtime_dir().join("tools/sherpa-onnx/bin").join(name);
     if local.is_file() {
         local
     } else {
@@ -115,7 +111,7 @@ fn diarize(
     speaker_count: Option<u32>,
     mut progress: impl FnMut(u8),
 ) -> Result<Vec<Turn>, String> {
-    let models = project_root().join("models/diarization");
+    let models = runtime_dir().join("models/diarization");
     let segmentation = models.join("model.int8.onnx");
     let embedding = models.join("nemo_en_titanet_small.onnx");
     if !segmentation.is_file() || !embedding.is_file() {
