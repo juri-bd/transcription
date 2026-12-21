@@ -1,10 +1,8 @@
 import { useCallback, useState } from 'react';
-import { defaultCaptionLayout, type CaptionLayout } from './captionLayout';
 import type { Segment } from './transcript';
 
 export type EditorSnapshot = {
   segments: Segment[];
-  captionLayout: CaptionLayout;
 };
 
 type EditGroup = { key: string; time: number };
@@ -23,8 +21,7 @@ export function createEditorHistory(present: EditorSnapshot): EditorHistory {
 }
 
 function sameSnapshot(left: EditorSnapshot, right: EditorSnapshot) {
-  return left.segments === right.segments && left.captionLayout.x === right.captionLayout.x
-    && left.captionLayout.y === right.captionLayout.y && left.captionLayout.fontSize === right.captionLayout.fontSize;
+  return left.segments === right.segments;
 }
 
 export function commitEditorEdit(history: EditorHistory, present: EditorSnapshot, group: EditGroup | null = null): EditorHistory {
@@ -51,7 +48,7 @@ export function redoEditorEdit(history: EditorHistory): EditorHistory {
 }
 
 export function useEditorHistory() {
-  const [history, setHistory] = useState(() => createEditorHistory({ segments: [], captionLayout: defaultCaptionLayout }));
+  const [history, setHistory] = useState(() => createEditorHistory({ segments: [] }));
   const reset = useCallback((snapshot: EditorSnapshot) => setHistory(createEditorHistory(snapshot)), []);
   // Incoming transcription results are the editable baseline, not user edits.
   const updateBaseline = useCallback((update: (snapshot: EditorSnapshot) => EditorSnapshot) => {

@@ -1,7 +1,7 @@
 use crate::diarization::{align_transcript, detect_speakers, speaker_at, TimedSegment};
 use crate::process::{command, run_process, runtime_dir, ProcessingState};
 use serde::Serialize;
-use std::path::Path;
+use std::{fs::File, io::Read, path::Path};
 use tauri::{ipc::Channel, State};
 
 #[derive(Clone, Debug, Serialize)]
@@ -102,8 +102,25 @@ fn transcribe(
     }
 
     let model = runtime_dir().join("models/ggml-large-v3-turbo-q5_0.bin");
-    if !model.is_file() {
-        return Err(format!("Whisper model not found at {}", model.display()));
+    // Reading the header also materializes cloud-backed macOS files before
+    // Whisper opens the model, avoiding invalid data from an evicted file.
+    let mut magic = [0; 4];
+    File::open(&model)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .map_err(|error| {
+            format!(
+                "Couldn't read Whisper model at {}: {error}",
+                model.display()
+            )
+        })?;
+    if u32::from_le_bytes(magic) != 0x67676d6c {
+        return Err(format!(
+            "Invalid Whisper model at {}. Download the model file again.",
+            model.display()
+        ));
+    }
+    if state.is_cancelled() {
+        return Ok(());
     }
 
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;

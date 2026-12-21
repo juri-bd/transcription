@@ -2,12 +2,11 @@
 
 mod diarization;
 mod export;
-mod prepared_exports;
 mod process;
 mod projects;
 mod transcription;
+mod uninstall;
 
-use prepared_exports::PreparedExports;
 use process::ProcessingState;
 use projects::ProjectStore;
 use tauri::Manager;
@@ -17,7 +16,6 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(ProcessingState::default())
-        .manage(PreparedExports::default())
         .manage(ProjectStore::default())
         .setup(|app| {
             if !cfg!(debug_assertions) {
@@ -29,13 +27,7 @@ fn main() {
             transcription::start_transcription,
             transcription::cancel_transcription,
             export::export_txt,
-            export::export_srt,
             export::export_document,
-            export::export_video,
-            export::cancel_video_export,
-            prepared_exports::prepare_video_exports,
-            prepared_exports::clear_prepared_exports,
-            prepared_exports::pause_prepared_exports,
             projects::import_project,
             projects::list_projects,
             projects::open_project,
@@ -43,6 +35,8 @@ fn main() {
             projects::save_project,
             projects::rename_project,
             projects::delete_project,
+            uninstall::uninstall_items,
+            uninstall::uninstall_selected,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build transcription app")
@@ -60,7 +54,6 @@ fn main() {
             }
             tauri::RunEvent::Exit => {
                 let _ = app.state::<ProcessingState>().cancel();
-                let _ = app.state::<PreparedExports>().clear();
             }
             _ => {}
         });

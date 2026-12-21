@@ -7,10 +7,9 @@ type Props = {
   running: boolean;
   onEdit: (index: number, count: number, text: string, typing?: boolean) => void;
   onEditEnd: () => void;
-  onSeek?: (milliseconds: number) => void;
 };
 
-export default function TranscriptView({ segments, running, onEdit, onEditEnd, onSeek }: Props) {
+export default function TranscriptView({ segments, running, onEdit, onEditEnd }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const following = useRef(true);
 
@@ -44,17 +43,7 @@ export default function TranscriptView({ segments, running, onEdit, onEditEnd, o
           <div className={`segment-row${labelled ? ' speaker-turn' : ''}`} key={group.startIndex}>
             <div className="segment-meta">
               {labelled && <span className="speaker-label">Speaker {group.speaker}</span>}
-              {onSeek ? (
-                <button
-                  className="segment-time"
-                  type="button"
-                  onClick={() => onSeek(group.segments[0].startMs)}
-                  aria-label={`Open video at ${timestamp}`}
-                  title={`Open video at ${timestamp}`}
-                >
-                  {timestamp}
-                </button>
-              ) : <span className="segment-time">{timestamp}</span>}
+              <span className="segment-time">{timestamp}</span>
             </div>
             <div className="turn-text">
               <div className="segment-text">

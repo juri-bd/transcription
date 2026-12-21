@@ -10,6 +10,7 @@ type Props = {
   onOpen: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onRename: (id: string, name: string) => Promise<string>;
+  onUninstall: () => void;
 };
 
 function mediaSize(bytes: number) {
@@ -24,7 +25,7 @@ function projectStatus(project: ProjectSummary) {
   return 'Ready';
 }
 
-export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDelete, onRename }: Props) {
+export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDelete, onRename, onUninstall }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -91,33 +92,43 @@ export default function ProjectLibrary({ activeId, busy, onClose, onOpen, onDele
     <dialog ref={dialog} className="project-dialog" aria-labelledby="project-library-title" onCancel={(event) => { event.preventDefault(); close(); }}>
       <header className="project-dialog-header">
         <div>
-          <h2 id="project-library-title">Recent projects</h2>
-          <p>Saved on this device</p>
+          <h2 id="project-library-title">Files</h2>
+          <p>Transcriptions are saved automatically on this device</p>
         </div>
-        <button type="button" className="project-close" onClick={close} disabled={working} aria-label="Close recent projects">×</button>
+        <button type="button" className="project-close" onClick={close} disabled={working} aria-label="Close files">×</button>
       </header>
       <div className="project-list">
-        {projects === null && !error && <p className="project-empty">Loading projects…</p>}
-        {projects?.length === 0 && <p className="project-empty">Your imported files and transcriptions will appear here.</p>}
+        {projects === null && !error && <p className="project-empty">Loading files…</p>}
+        {projects?.length === 0 && <p className="project-empty">Your saved transcriptions will appear here.</p>}
         {projects?.map((project) => (
           <div className={`project-row${project.id === activeId ? ' active' : ''}`} key={project.id}>
             <div className="project-info">
               <EditableProjectName name={project.name} disabled={working} onRename={(name) => rename(project.id, name)} />
-              <span className="project-details">{project.id === activeId ? 'Open' : projectStatus(project)} · {mediaSize(project.mediaSize)} · {new Date(project.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+              {project.preview && <p className="project-preview">{project.preview}</p>}
+              {confirmId === project.id ? (
+                <span className="project-details confirming" title="Delete transcription and local media copy?">Delete transcription and local media copy?</span>
+              ) : (
+                <span className="project-details">{project.id === activeId ? 'Open' : projectStatus(project)} · {mediaSize(project.mediaSize)} · {new Date(project.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+              )}
             </div>
-            <button type="button" className="project-open" disabled={working || busy} onClick={() => void open(project.id)} aria-label={`Open ${project.name}`}>Open</button>
-            {confirmId === project.id ? (
-              <div className="project-delete-confirm">
-                <span>Delete project and local media copy?</span>
-                <button type="button" disabled={working || busy} onClick={() => setConfirmId(null)}>Cancel</button>
-                <button type="button" className="cancel" disabled={working || busy} onClick={() => void remove(project.id)}>Delete</button>
-              </div>
-            ) : <button type="button" className="project-delete" disabled={working || busy} aria-label={`Delete ${project.name}`} onClick={() => setConfirmId(project.id)}>Delete</button>}
+            <button type="button" className="project-open" disabled={working || busy} onClick={() => {
+              if (confirmId === project.id) setConfirmId(null);
+              else void open(project.id);
+            }}>{confirmId === project.id ? 'Cancel' : 'Open'}</button>
+            <button type="button" className={`project-delete${confirmId === project.id ? ' confirming' : ''}`} disabled={working || busy}
+              aria-label={confirmId === project.id ? `Confirm deletion of ${project.name} and its local media copy` : `Delete ${project.name}`}
+              onClick={() => {
+                if (confirmId === project.id) void remove(project.id);
+                else setConfirmId(project.id);
+              }}>Delete</button>
           </div>
         ))}
       </div>
       {error && <p className="message error" role="alert">{error}</p>}
-      {busy && <p className="project-empty">Finish the current operation to switch projects.</p>}
+      {busy && <p className="project-empty">Finish the current operation to open another file.</p>}
+      <footer className="project-library-footer">
+        <button type="button" className="cancel" disabled={working || busy} onClick={() => { dialog.current?.close(); onUninstall(); }}>Uninstall…</button>
+      </footer>
     </dialog>
   );
 }

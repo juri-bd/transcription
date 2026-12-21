@@ -1,4 +1,3 @@
-use crate::prepared_exports::PreparedExports;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -47,6 +46,7 @@ pub struct ProjectSummary {
     media_size: u64,
     status: String,
     segment_count: usize,
+    preview: String,
 }
 
 #[derive(Clone, Default)]
@@ -153,6 +153,11 @@ fn project_record(
 }
 
 impl ProjectStore {
+    pub(crate) fn clear_saved_projects(&self, app_data: &Path) -> Result<(), String> {
+        let _lock = self.0.lock().unwrap();
+        crate::uninstall::remove_managed(app_data, "projects")
+    }
+
     fn import(&self, root: &Path, source: &Path, state: Value) -> Result<Project, String> {
         if !state.is_object() {
             return Err("Invalid project state.".into());
@@ -214,6 +219,19 @@ impl ProjectStore {
             let Ok(document) = read_document(&directory) else {
                 continue;
             };
+            let preview = document.state["segments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|segment| segment["text"].as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(180)
+                .collect();
             projects.push(ProjectSummary {
                 id,
                 name: document.name,
@@ -224,6 +242,7 @@ impl ProjectStore {
                     .unwrap_or("ready")
                     .to_owned(),
                 segment_count: document.state["segments"].as_array().map_or(0, Vec::len),
+                preview,
             });
         }
         projects.sort_by(|left, right| {
@@ -307,12 +326,6 @@ impl ProjectStore {
     }
 }
 
-fn allow_media(app: &AppHandle, project: &Project) -> Result<(), String> {
-    app.asset_protocol_scope()
-        .allow_file(&project.file_path)
-        .map_err(|error| error.to_string())
-}
-
 #[tauri::command]
 pub async fn import_project(
     file_path: String,
@@ -322,13 +335,9 @@ pub async fn import_project(
 ) -> Result<Project, String> {
     let root = root(&app)?;
     let store = store.inner().clone();
-    let project = tauri::async_runtime::spawn_blocking(move || {
-        store.import(&root, Path::new(&file_path), data)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
-    allow_media(&app, &project)?;
-    Ok(project)
+    tauri::async_runtime::spawn_blocking(move || store.import(&root, Path::new(&file_path), data))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command(async)]
@@ -345,9 +354,7 @@ pub fn open_project(
     app: AppHandle,
     store: State<'_, ProjectStore>,
 ) -> Result<Project, String> {
-    let project = store.open(&root(&app)?, &id)?;
-    allow_media(&app, &project)?;
-    Ok(project)
+    store.open(&root(&app)?, &id)
 }
 
 #[tauri::command(async)]
@@ -355,11 +362,7 @@ pub fn restore_project(
     app: AppHandle,
     store: State<'_, ProjectStore>,
 ) -> Result<Option<Project>, String> {
-    let project = store.last(&root(&app)?)?;
-    if let Some(project) = &project {
-        allow_media(&app, project)?;
-    }
-    Ok(project)
+    store.last(&root(&app)?)
 }
 
 #[tauri::command(async)]
@@ -387,11 +390,8 @@ pub fn delete_project(
     id: String,
     app: AppHandle,
     store: State<'_, ProjectStore>,
-    cache: State<'_, PreparedExports>,
 ) -> Result<(), String> {
-    let root = root(&app)?;
-    cache.release_project(&project_dir(&root, &id)?)?;
-    store.delete(&root, &id)
+    store.delete(&root(&app)?, &id)
 }
 
 #[cfg(test)]
@@ -437,16 +437,16 @@ mod tests {
         let reopened = store.open(&root, &first.id).unwrap();
         assert_eq!(reopened.name, "Interview notes");
         assert_eq!(reopened.file_path, first.file_path);
-        assert_eq!(
-            store
-                .list(&root)
-                .unwrap()
-                .iter()
-                .find(|project| project.id == first.id)
-                .unwrap()
-                .name,
-            "Interview notes"
-        );
+        let files = store.list(&root).unwrap();
+        let saved = files.iter().find(|project| project.id == first.id).unwrap();
+        assert_eq!(saved.name, "Interview notes");
+        assert_eq!(saved.preview, "Corrected caption");
+        assert!(files
+            .iter()
+            .find(|project| project.id == second.id)
+            .unwrap()
+            .preview
+            .is_empty());
         assert_eq!(reopened.state, data);
         assert_eq!(store.last(&root).unwrap().unwrap().id, first.id);
         assert_eq!(store.list(&root).unwrap().len(), 2);

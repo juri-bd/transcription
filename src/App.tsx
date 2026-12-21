@@ -4,15 +4,14 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import TranscriptView from './TranscriptView';
-import { editCaptionTiming, editSpeakerTurn, formatTimestamp, groupSpeakerTurns, mergeCaptionWithNext, speakerTurnText, splitCaption, type Segment, type TimingRange } from './transcript';
-import VideoView from './VideoView';
+import { editSpeakerTurn, formatTimestamp, groupSpeakerTurns, speakerTurnText, type Segment } from './transcript';
 import { createDocument } from './documentExport';
 import ExportDialog from './ExportDialog';
 import ProjectLibrary from './ProjectLibrary';
+import UninstallDialog, { type UninstallItems, type UninstallResult } from './UninstallDialog';
 import EditableProjectName from './EditableProjectName';
 import { useProjectAutosave, type Language, type Status, type Project, type ProjectData } from './projects';
 import { exportFormats, type ExportFormat, type ExportSettings } from './exportOptions';
-import { defaultCaptionLayout, type CaptionLayout } from './captionLayout';
 import { useEditorHistory } from './editorHistory';
 
 type TranscriptionEvent =
@@ -22,25 +21,10 @@ type TranscriptionEvent =
   | { type: 'timed_segments'; segments: Segment[] }
   | { type: 'warning'; message: string };
 
-type ExportJob = {
-  format: ExportFormat;
-  stage: 'choosing' | 'writing' | 'starting' | 'encoding' | 'cancelling';
-  percent: number | null;
-  cpuFallback?: boolean;
-  savingPrepared?: boolean;
-};
-type ExportEvent = { type: 'encoding' } | { type: 'cpu_fallback' } | { type: 'saving_prepared' } | { type: 'cache_miss' } | { type: 'progress'; percent: number };
-type PreparationEvent = { resolution: number; percent: number };
-type PreparationStatus = { ready: number[]; active: PreparationEvent | null; failed?: boolean };
-const performanceKey = 'optimize-performance';
+type ExportJob = { format: ExportFormat; stage: 'choosing' | 'writing' };
 
 const videoExtensions = ['mp4', 'mov', 'mkv', 'webm', 'avi', 'mpeg', 'mpg', 'm4v', '3gp'];
 const mediaExtensions = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'aiff', 'wma', ...videoExtensions];
-
-function isVideoFile(path: string) {
-  const extension = path.split('.').pop()?.toLowerCase();
-  return extension !== undefined && videoExtensions.includes(extension);
-}
 
 const statusLabels: Record<Status, string> = {
   ready: 'Ready to transcribe',
@@ -77,19 +61,12 @@ export default function App() {
   const projectId = projectTitle?.id ?? null;
   const [projectBusy, setProjectBusy] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
   const [filePath, setFilePath] = useState('');
   const [language, setLanguage] = useState<Language>('nl');
   const [separateSpeakers, setSeparateSpeakers] = useState(false);
   const [speakerCount, setSpeakerCount] = useState<number | null>(null);
-  const [optimizePerformance, setOptimizePerformance] = useState(() => {
-    try { return localStorage.getItem(performanceKey) !== 'false'; }
-    catch { return true; }
-  });
-  const [preparation, setPreparation] = useState<PreparationStatus | null>(null);
-  const { segments, captionLayout, reset: resetEditor, updateBaseline, commit: commitEditor, endGroup, undo, redo, canUndo, canRedo } = useEditorHistory();
-  const [mode, setMode] = useState<'transcript' | 'video'>('transcript');
-  const [followLive, setFollowLive] = useState(true);
-  const [captionsVisible, setCaptionsVisible] = useState(true);
+  const { segments, reset: resetEditor, updateBaseline, commit: commitEditor, endGroup, undo, redo, canUndo, canRedo } = useEditorHistory();
   const [status, setStatus] = useState<Status>('ready');
   const [progress, setProgress] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -101,79 +78,18 @@ export default function App() {
   const runningRef = useRef(false);
   const projectBusyRef = useRef(true);
   const exportingRef = useRef(false);
-  const manualVideoExportRef = useRef(false);
-  const exportId = useRef(0);
   const startedAt = useRef(0);
   const runId = useRef(0);
-  const playbackPosition = useRef(0);
   const projectData = useMemo(() => ({
-    language, separateSpeakers, speakerCount, segments, mode, captionLayout,
-    captionsVisible, status, progress, elapsed,
-  }), [language, separateSpeakers, speakerCount, segments, mode, captionLayout, captionsVisible, status, progress, elapsed]);
-  const { flush: flushProject, recordPlayback, saveError } = useProjectAutosave(projectId, projectData, playbackPosition, projectBusy);
-  const previousPreparation = useRef<{ file: string; segments: Segment[] | null; layout: CaptionLayout | null } | null>(null);
-  const videoAvailable = isVideoFile(filePath);
+    language, separateSpeakers, speakerCount, segments, status, progress, elapsed,
+  }), [language, separateSpeakers, speakerCount, segments, status, progress, elapsed]);
+  const { flush: flushProject, saveError } = useProjectAutosave(projectId, projectData, projectBusy);
   const transcript = segments.map((segment) => segment.text).join('\n');
   const running = status === 'starting' || status === 'preparing' || status === 'transcribing' || status === 'identifying_speakers' || status === 'cancelling';
   const preparing = status === 'starting' || status === 'preparing';
   const exporting = exportJob !== null || exportDialogOpen;
   const workspace = running || segments.length > 0 || exporting;
-  const historyEnabled = workspace && !running && !projectBusy && !libraryOpen && !exportDialogOpen;
-  const preparationSegments = status === 'completed' && videoAvailable && transcript.trim() ? segments : null;
-  const preparationFile = preparationSegments ? filePath : '';
-  const preparationLayout = preparationSegments ? captionLayout : null;
-  const preparationLabel = preparation && (optimizePerformance || preparation.ready.length > 0) ? [
-    preparation.ready.length > 0 ? `${preparation.ready.map((resolution) => `${resolution}p`).join(' / ')} ready` : '',
-    optimizePerformance && preparation.active ? `Preparing ${preparation.active.resolution}p · ${preparation.active.percent}%` : '',
-    optimizePerformance && preparation.failed && !preparation.ready.length ? 'Background export unavailable' : '',
-  ].filter(Boolean).join(' · ') : '';
-
-  useEffect(() => {
-    let disposed = false;
-    const previous = previousPreparation.current;
-    const sameProject = previous?.file === preparationFile && previous?.segments === preparationSegments && previous?.layout === preparationLayout;
-    previousPreparation.current = { file: preparationFile, segments: preparationSegments, layout: preparationLayout };
-    if (!sameProject) setPreparation(null);
-    else setPreparation((current) => current && { ready: current.ready, active: null });
-    const reset = (sameProject
-      ? invoke<{ generation: number; ready: number[] }>('pause_prepared_exports')
-      : invoke<number>('clear_prepared_exports').then((generation) => ({ generation, ready: [] as number[] })))
-      .then((result) => {
-        if (!disposed) setPreparation(result.ready.length ? { ready: result.ready, active: null } : null);
-        return result.generation;
-      }).catch(() => null);
-    const timer = window.setTimeout(async () => {
-      const generation = await reset;
-      if (disposed || !optimizePerformance || generation === null || !preparationSegments || !preparationLayout || manualVideoExportRef.current) return;
-      const onEvent = new Channel<PreparationEvent>();
-      onEvent.onmessage = ({ resolution, percent }) => {
-        if (disposed) return;
-        setPreparation((current) => ({
-          ready: percent === 100 ? [...new Set([...(current?.ready ?? []), resolution])] : current?.ready ?? [],
-          active: percent === 100 ? null : { resolution, percent },
-        }));
-      };
-      try {
-        const completed = await invoke<boolean>('prepare_video_exports', {
-          filePath: preparationFile, segments: preparationSegments, captionLayout: preparationLayout, generation, onEvent,
-        });
-        if (!disposed && !completed) setPreparation(null);
-      } catch {
-        if (!disposed) setPreparation((current) => ({ ready: current?.ready ?? [], active: null, failed: true }));
-      }
-    }, 750);
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-    };
-  }, [preparationFile, preparationSegments, preparationLayout, optimizePerformance]);
-
-  function togglePerformance(enabled: boolean) {
-    setOptimizePerformance(enabled);
-    try { localStorage.setItem(performanceKey, String(enabled)); }
-    catch { /* Continue with the current session preference. */ }
-  }
-
+  const historyEnabled = workspace && !running && !projectBusy && !libraryOpen && !uninstallOpen && !exportDialogOpen;
   const applyProject = useCallback((project: Project | null) => {
     runId.current += 1;
     setProjectTitle(project ? { id: project.id, name: project.name } : null);
@@ -184,11 +100,7 @@ export default function App() {
       setSeparateSpeakers(data.separateSpeakers);
       setSpeakerCount(data.speakerCount);
     }
-    resetEditor({ segments: data?.segments ?? [], captionLayout: data?.captionLayout ?? defaultCaptionLayout });
-    playbackPosition.current = data?.playbackPosition ?? 0;
-    setMode(project && isVideoFile(project.filePath) ? data?.mode ?? 'video' : 'transcript');
-    setFollowLive(false);
-    setCaptionsVisible(data?.captionsVisible ?? true);
+    resetEditor({ segments: data?.segments ?? [] });
     setDragging(false);
     const restored = data?.status ?? 'ready';
     setStatus(restored === 'ready' || restored === 'completed' || restored === 'cancelled' || restored === 'error' ? restored : 'cancelled');
@@ -205,8 +117,7 @@ export default function App() {
       const key = event.key.toLowerCase();
       if (key !== 'z' && !(key === 'y' && event.ctrlKey)) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
-      // The inline video text editor has a native draft undo until it is saved.
-      // Transcript rows edit the shared project directly, including timings.
+      // Transcript rows use the project undo history. Other inputs keep native undo.
       if (target?.closest('input, textarea, select, [contenteditable="true"]') && !target.closest('.segment-text textarea')) return;
       event.preventDefault();
       if (key === 'y' || event.shiftKey) redo();
@@ -251,14 +162,10 @@ export default function App() {
     setDragging(false);
     try {
       await flushProject();
-      await invoke('clear_prepared_exports');
       if (path) {
         const data: ProjectData = {
           language, separateSpeakers, speakerCount, segments: [],
-          mode: isVideoFile(path) ? 'video' : 'transcript',
-          captionLayout: defaultCaptionLayout,
-          captionsVisible: !/-captioned(?:[-_ ]?\d+| \(\d+\))?\.mp4$/i.test(fileName(path)),
-          status: 'ready', progress: 0, elapsed: 0, playbackPosition: 0,
+          status: 'ready', progress: 0, elapsed: 0,
         };
         const project = await invoke<Project>('import_project', { filePath: path, data });
         applyProject(project);
@@ -289,7 +196,6 @@ export default function App() {
     setProjectBusy(true);
     try {
       await flushProject();
-      await invoke('clear_prepared_exports');
       applyProject(await invoke<Project>('open_project', { id }));
       setLibraryOpen(false);
     } finally {
@@ -310,6 +216,22 @@ export default function App() {
     catch (reason) { setError(String(reason)); }
   }
 
+  async function uninstall(items: UninstallItems) {
+    if (runningRef.current || exportingRef.current || projectBusyRef.current) throw new Error('Finish the current operation first.');
+    projectBusyRef.current = true;
+    setProjectBusy(true);
+    try {
+      await flushProject();
+      const report = await invoke<UninstallResult>('uninstall_selected', { items });
+      if (items.projects) applyProject(null);
+      if (!report.errors.length) setNotice('Selected items removed.');
+      return report;
+    } finally {
+      projectBusyRef.current = false;
+      setProjectBusy(false);
+    }
+  }
+
   async function deleteSavedProject(id: string) {
     if (runningRef.current || exportingRef.current || projectBusyRef.current) return;
     projectBusyRef.current = true;
@@ -317,7 +239,6 @@ export default function App() {
     try {
       if (id === projectId) {
         await flushProject().catch(() => undefined);
-        await invoke('clear_prepared_exports');
       }
       await invoke('delete_project', { id });
       if (id === projectId) applyProject(null);
@@ -381,13 +302,10 @@ export default function App() {
     const id = ++runId.current;
     startedAt.current = Date.now();
     setStatus('starting');
-    setMode(videoAvailable ? 'video' : 'transcript');
-    setFollowLive(true);
-    playbackPosition.current = 0;
     setDragging(false);
     setProgress(0);
     setElapsed(0);
-    resetEditor({ segments: [], captionLayout });
+    resetEditor({ segments: [] });
     setNotice('');
     setError('');
 
@@ -413,7 +331,6 @@ export default function App() {
     };
 
     try {
-      await invoke('clear_prepared_exports');
       const result = await invoke<'completed' | 'cancelled'>('start_transcription', {
         filePath, language, separateSpeakers, speakerCount: separateSpeakers ? speakerCount : null, onEvent,
       });
@@ -436,6 +353,14 @@ export default function App() {
       setStatus('transcribing');
       setError(String(reason));
     }
+  }
+
+  async function saveTranscript() {
+    try {
+      await flushProject();
+      setNotice('Saved in Files.');
+      setError('');
+    } catch { /* The autosave error remains visible in the editor. */ }
   }
 
   async function copy(includeTimestamps = false) {
@@ -461,107 +386,42 @@ export default function App() {
 
   async function exportTranscript(settings: ExportSettings) {
     closeExportDialog();
-    const { format, includeTimestamps, includeTitle, resolution, quality, captionSize } = settings;
-    if (exportingRef.current || (format === 'mp4' && runningRef.current)) return;
+    const { format, includeTimestamps, includeTitle } = settings;
+    if (exportingRef.current) return;
     exportingRef.current = true;
-    const id = ++exportId.current;
-    setExportJob({ format, stage: 'choosing', percent: null });
+    setExportJob({ format, stage: 'choosing' });
     setNotice('');
     setError('');
     try {
-      const name = fileName(filePath).replace(/\.[^.]+$/, '') || 'transcript';
+      const originalName = fileName(filePath);
+      const name = projectTitle?.name && projectTitle.name !== originalName
+        ? projectTitle.name
+        : originalName.replace(/\.[^.]+$/, '') || 'transcript';
+      const safeName = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '') || 'transcript';
       const path = await save({
-        defaultPath: `${name}${format === 'mp4' ? '-captioned' : ''}.${format}`,
+        defaultPath: `${safeName}.${format}`,
         filters: [{ name: exportFormats[format].name, extensions: [format] }],
       });
       if (!path) return;
-      if (format === 'mp4') {
-        manualVideoExportRef.current = true;
-        setExportJob({ format, stage: 'starting', percent: null });
-        const onEvent = new Channel<ExportEvent>();
-        onEvent.onmessage = (event) => {
-          if (id !== exportId.current) return;
-          if (event.type === 'cache_miss') setPreparation(null);
-          setExportJob((current) => {
-            if (!current) return current;
-            if (event.type === 'encoding') {
-              return current.stage === 'starting' ? { ...current, stage: 'encoding' } : current;
-            }
-            if (event.type === 'cpu_fallback') {
-              return { ...current, cpuFallback: true, percent: 0 };
-            }
-            if (event.type === 'saving_prepared') {
-              return { ...current, savingPrepared: true, percent: 0 };
-            }
-            if (event.type === 'cache_miss') {
-              return { ...current, percent: 0 };
-            }
-            return { ...current, percent: Math.max(current.percent ?? 0, event.percent) };
-          });
-        };
-        const result = await invoke<'completed' | 'cancelled'>('export_video', {
-          filePath, path, segments, onEvent,
-          options: { resolution: resolution === 'original' ? null : Number(resolution), quality, captionSize, captionLayout },
-        });
-        setNotice(result === 'cancelled' ? 'Video export cancelled.' : `Saved ${fileName(path)}.`);
+      setExportJob({ format, stage: 'writing' });
+      if (format === 'txt') {
+        await invoke('export_txt', { path, text: exportLines(segments, includeTimestamps).join('\n') });
       } else {
-        setExportJob({ format, stage: 'writing', percent: null });
-        if (format === 'txt') {
-          await invoke('export_txt', { path, text: exportLines(segments, includeTimestamps).join('\n') });
-        } else if (format === 'srt') {
-          await invoke('export_srt', { path, segments });
-        } else {
-          const bytes = await createDocument(format, includeTitle ? name : null, exportLines(segments, includeTimestamps));
-          await invoke('export_document', { path, bytes: Array.from(bytes) });
-        }
-        setNotice(`Saved ${fileName(path)}.`);
+        const bytes = await createDocument(format, includeTitle ? name : null, exportLines(segments, includeTimestamps));
+        await invoke('export_document', { path, bytes: Array.from(bytes) });
       }
+      setNotice(`Saved ${fileName(path)}.`);
     } catch (reason) {
       setError(String(reason));
     } finally {
-      manualVideoExportRef.current = false;
       exportingRef.current = false;
       setExportJob(null);
-    }
-  }
-
-  async function cancelExport() {
-    setExportJob((current) => current && { ...current, stage: 'cancelling' });
-    try {
-      await invoke('cancel_video_export');
-    } catch (reason) {
-      setExportJob((current) => current && { ...current, stage: 'encoding' });
-      setError(String(reason));
     }
   }
 
   const editSegment = useCallback((index: number, count: number, text: string, typing = false) => {
     commitEditor((current) => ({ ...current, segments: editSpeakerTurn(current.segments, index, count, text) }), typing ? `transcript-${index}` : undefined);
   }, [commitEditor]);
-
-  const editTiming = useCallback((index: number, range: TimingRange) => {
-    commitEditor((current) => ({ ...current, segments: editCaptionTiming(current.segments, index, range) }));
-  }, [commitEditor]);
-
-  const editLayout = useCallback((layout: CaptionLayout) => {
-    const update = (current: { segments: Segment[]; captionLayout: CaptionLayout }) => ({ ...current, captionLayout: layout });
-    if (runningRef.current) updateBaseline(update);
-    else commitEditor(update);
-  }, [commitEditor, updateBaseline]);
-
-  const splitSegment = useCallback((index: number, milliseconds: number) => {
-    commitEditor((current) => ({ ...current, segments: splitCaption(current.segments, index, milliseconds) }));
-  }, [commitEditor]);
-
-  const mergeSegment = useCallback((index: number) => {
-    commitEditor((current) => ({ ...current, segments: mergeCaptionWithNext(current.segments, index) }));
-  }, [commitEditor]);
-
-  function seekToSegment(milliseconds: number) {
-    recordPlayback(milliseconds / 1000);
-    setFollowLive(false);
-    setMode('video');
-  }
 
   return (
     <main className={workspace ? 'workspace' : 'setup-screen'}>
@@ -574,19 +434,10 @@ export default function App() {
             <button type="button" aria-label="Redo" title="Redo (⌘⇧Z / Ctrl+Shift+Z)" disabled={!historyEnabled || !canRedo} onClick={redo}>↷</button>
           </div>}
         </div>
-        {workspace && videoAvailable && (
-          <div className="view-switch" role="group" aria-label="Output view">
-            <button type="button" aria-pressed={mode === 'transcript'} onClick={() => setMode('transcript')}>Transcript</button>
-            <button type="button" aria-pressed={mode === 'video'} onClick={() => setMode('video')} title="Watch video with captions">Video captions</button>
-          </div>
-        )}
         {!workspace && <button type="button" className="toolbar-file-button" onClick={browse} disabled={projectBusy}>{filePath ? 'Change file' : 'Choose file'}</button>}
         <div className="toolbar-actions">
-          <label className="speaker-option toolbar-optimizer" title="Optimize performance by preparing common video exports after transcription.">
-            <input type="checkbox" aria-label="Optimize performance" checked={optimizePerformance} onChange={(event) => togglePerformance(event.target.checked)} />
-            Optimize
-          </label>
           {workspace && <>
+            <button type="button" onClick={() => void saveTranscript()} disabled={!transcript.trim() || projectBusy} title="Save transcription in Files">Save</button>
             <button type="button" onClick={() => void copy()} disabled={!transcript.trim() || projectBusy}>Copy</button>
             <button type="button" onClick={openExportDialog} disabled={!transcript.trim() || exporting || projectBusy}>Export…</button>
             {running ? (
@@ -602,7 +453,7 @@ export default function App() {
               </>
             )}
           </>}
-          <button type="button" className="project-library-button" aria-label="Recent projects" title="Recent projects" onClick={() => void showLibrary()} disabled={projectBusy || exportDialogOpen}><span aria-hidden="true" /></button>
+          <button type="button" onClick={() => void showLibrary()} disabled={projectBusy || exportDialogOpen} title="Open saved transcriptions">Files</button>
         </div>
       </header>
       {!workspace && (
@@ -644,8 +495,8 @@ export default function App() {
           ) : (
             <button type="button" className={`drop-zone empty-drop${dragging ? ' dragging' : ''}`} onClick={browse}>
               <span className="file-icon" aria-hidden="true">↑</span>
-              <span className="drop-title">{projectBusy ? 'Opening project…' : 'Drop an audio or video file here'}</span>
-              <span className="drop-description">WAV, MP3, MP4, MOV and more</span>
+              <span className="drop-title">{projectBusy ? 'Opening project…' : 'Drop a file to transcribe'}</span>
+              <span className="drop-description">WAV, MP3, M4A, MP4 and more</span>
             </button>
           )}
         </section>
@@ -656,63 +507,32 @@ export default function App() {
           <span className="progress-label" role="status">{statusLabels[status]}</span>
           <progress max={100} value={preparing ? undefined : progress} aria-label="Transcription progress" />
           <span className="metrics">{!preparing && `${progress}% · `}{formatElapsed(elapsed)}</span>
-          {preparationLabel && <span className="preparation-status" role="status" title={preparationLabel}>{preparationLabel}</span>}
         </section>
       )}
 
       {exportJob && exportJob.stage !== 'choosing' && (
         <section className="progress-panel" aria-label="Export progress">
-          <span className="progress-label" role="status">{exportJob.stage === 'cancelling' ? 'Cancelling video export…' : exportJob.savingPrepared ? 'Saving prepared video…' : exportJob.cpuFallback ? 'Exporting video with CPU encoder…' : `Exporting ${exportFormats[exportJob.format].name.toLowerCase()}…`}</span>
-          <progress max={100} value={exportJob.percent ?? undefined} aria-label="Export progress" />
-          <div className="export-progress-actions">
-            {exportJob.percent !== null && <span className="metrics">{exportJob.percent}%</span>}
-            {exportJob.format === 'mp4' && (
-              <button type="button" className="cancel" onClick={cancelExport} disabled={exportJob.stage !== 'encoding'}>Cancel</button>
-            )}
-          </div>
+          <span className="progress-label" role="status">Exporting {exportFormats[exportJob.format].name.toLowerCase()}…</span>
+          <progress max={100} aria-label="Export progress" />
         </section>
       )}
 
       {workspace && <section className="transcript-panel" aria-label="Transcription output" inert={projectBusy}>
-        {mode === 'video' && videoAvailable ? (
-          <VideoView
-            key={`${filePath}:${runId.current}`}
-            filePath={filePath}
-            segments={segments}
-            initialTime={playbackPosition.current}
-            running={running}
-            suspended={projectBusy || libraryOpen}
-            following={running && followLive}
-            captionLayout={captionLayout}
-            captionsVisible={captionsVisible}
-            onCaptionLayoutChange={editLayout}
-            onEdit={editSegment}
-            onTimingEdit={editTiming}
-            onSplit={splitSegment}
-            onMerge={mergeSegment}
-            onToggleCaptions={() => setCaptionsVisible((current) => !current)}
-            onToggleFollow={() => setFollowLive((current) => !current)}
-            onTimeChange={recordPlayback}
-          />
-        ) : (
-          <TranscriptView
-            segments={segments}
-            running={running}
-            onEdit={editSegment}
-            onEditEnd={endGroup}
-            onSeek={videoAvailable ? seekToSegment : undefined}
-          />
-        )}
+        <TranscriptView
+          segments={segments}
+          running={running}
+          onEdit={editSegment}
+          onEditEnd={endGroup}
+        />
       </section>}
       {error && <p className="message error" role="alert">{error}</p>}
       {saveError && <p className="message error" role="alert">{saveError}</p>}
       {notice && <p className="message" role="status">{notice}</p>}
-      {libraryOpen && <ProjectLibrary activeId={projectId} busy={running || exporting || projectBusy} onClose={() => setLibraryOpen(false)} onOpen={openSavedProject} onDelete={deleteSavedProject} onRename={renameSavedProject} />}
+      {libraryOpen && <ProjectLibrary activeId={projectId} busy={running || exporting || projectBusy} onClose={() => setLibraryOpen(false)} onOpen={openSavedProject} onDelete={deleteSavedProject} onRename={renameSavedProject} onUninstall={() => { setLibraryOpen(false); setUninstallOpen(true); }} />}
+      {uninstallOpen && <UninstallDialog onClose={() => setUninstallOpen(false)} onUninstall={uninstall} />}
       {exportDialogOpen && (
         <ExportDialog
-          fileName={fileName(filePath)}
-          initialFormat={mode === 'video' && videoAvailable && !running ? 'mp4' : 'txt'}
-          videoAvailable={videoAvailable && !running}
+          fileName={projectTitle?.name ?? fileName(filePath)}
           onClose={closeExportDialog}
           onExport={exportTranscript}
           onCopy={(includeTimestamps) => {

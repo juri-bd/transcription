@@ -19,9 +19,18 @@ if [[ ! -x /opt/homebrew/bin/brew ]]; then
 fi
 missing=()
 [[ -x /opt/homebrew/bin/whisper-cli ]] || missing+=(whisper.cpp)
-[[ -x /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg && -x /opt/homebrew/opt/ffmpeg-full/bin/ffprobe ]] || missing+=(ffmpeg-full)
+[[ -x /opt/homebrew/bin/ffmpeg || -x /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg ]] || missing+=(ffmpeg)
 if (( ${#missing[@]} )); then
-  /opt/homebrew/bin/brew install "${missing[@]}"
+  for formula in "${missing[@]}"; do
+    owned=false
+    if ! /opt/homebrew/bin/brew list --versions "$formula" >/dev/null 2>&1; then
+      owned=true
+    fi
+    /opt/homebrew/bin/brew install "$formula"
+    if [[ "$owned" == true ]]; then
+      printf '%s\n' "$formula" >> "$runtime/installed-formulas.txt"
+    fi
+  done
 fi
 
 fetch_model() {

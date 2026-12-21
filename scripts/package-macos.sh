@@ -14,6 +14,7 @@ trap 'rm -rf "$work"' EXIT
 installer="$work/Install Transcription.app"
 /usr/bin/osacompile -o "$installer" -e 'on run' -e 'set setupScript to POSIX path of (path to resource "Install Dependencies.command")' -e 'do shell script "/usr/bin/open -a Terminal " & quoted form of setupScript' -e 'end run'
 resources="$installer/Contents/Resources"
+cp src-tauri/icons/icon.icns "$resources/applet.icns"
 /usr/bin/ditto src-tauri/target/release/bundle/macos/Transcription.app "$resources/Transcription.app"
 /usr/bin/codesign --force --deep --sign - "$resources/Transcription.app"
 cp scripts/install-macos.command "$resources/Install Dependencies.command"

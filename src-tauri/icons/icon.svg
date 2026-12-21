@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#f3eade"/>
+      <stop offset="0.5" stop-color="#eae0cf"/>
+      <stop offset="1" stop-color="#dfd1bd"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#b78d49"/>
+      <stop offset="1" stop-color="#99713a"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#a19d7a"/>
+      <stop offset="1" stop-color="#858663"/>
+    </linearGradient>
+  </defs>
+  <rect x="82" y="96" width="860" height="848" rx="234" fill="url(#paper)"/>
+  <!-- Tapered gold halo above the monogram. -->
+  <path d="M408 429C359 417 329 399 342 378C363 344 439 335 507 335C579 335 657 344 671 379C681 402 646 420 605 429C655 412 677 392 657 377C630 353 563 345 507 345C449 345 385 355 360 377C337 398 366 414 408 429Z" fill="url(#gold)"/>
+  <!-- Two flowing feathers on each side. -->
+  <g fill="url(#wing)">
+    <path d="M185 400C217 458 267 470 305 499C338 524 358 555 365 591C340 552 291 543 251 521C206 497 182 452 185 400Z"/>
+    <path d="M225 536C264 567 305 563 337 586C352 596 361 610 366 622C339 601 312 602 286 597C254 592 235 568 225 536Z"/>
+  </g>
+  <g transform="translate(1024 0) scale(-1 1)" fill="url(#wing)">
+    <path d="M185 400C217 458 267 470 305 499C338 524 358 555 365 591C340 552 291 543 251 521C206 497 182 452 185 400Z"/>
+    <path d="M225 536C264 567 305 563 337 586C352 596 361 610 366 622C339 601 312 602 286 597C254 592 235 568 225 536Z"/>
+  </g>
+  <!-- Drawn serif M, inspired by a traditional letterpress monogram. -->
+  <path d="M369 458C393 458 405 462 420 482L513 611L597 479C610 461 622 458 633 458L640 654C641 678 654 695 682 704H608L595 511L493 654L398 518L394 655C393 680 403 696 425 704H338C365 695 378 679 381 655L387 499C388 480 380 466 369 458Z" fill="#424d36"/>
+</svg>

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Segment } from './transcript';
-import type { CaptionLayout } from './captionLayout';
 
 export type Language = 'nl' | 'en' | 'auto';
 export type Status = 'ready' | 'starting' | 'preparing' | 'transcribing' | 'identifying_speakers' | 'cancelling' | 'completed' | 'cancelled' | 'error';
@@ -11,13 +10,9 @@ export type ProjectData = {
   separateSpeakers: boolean;
   speakerCount: number | null;
   segments: Segment[];
-  mode: 'transcript' | 'video';
-  captionLayout: CaptionLayout;
-  captionsVisible: boolean;
   status: Status;
   progress: number;
   elapsed: number;
-  playbackPosition: number;
 };
 
 export type Project = {
@@ -36,22 +31,20 @@ export type ProjectSummary = {
   mediaSize: number;
   status: Status;
   segmentCount: number;
+  preview: string;
 };
 
-// Keep saves in order, and capture the latest playback position when a project
-// is saved or the window closes. A failed write never replaces a good file.
-export function useProjectAutosave(id: string | null, data: Omit<ProjectData, 'playbackPosition'>, playbackPosition: RefObject<number>, suspended: boolean) {
+// Keep saves in order. A failed write never replaces a good file.
+export function useProjectAutosave(id: string | null, data: ProjectData, suspended: boolean) {
   const latest = useRef({ id, data, suspended });
   latest.current = { id, data, suspended };
   const queue = useRef<Promise<void>>(Promise.resolve());
   const timer = useRef<number | null>(null);
-  const lastPlayback = useRef(0);
   const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
-    lastPlayback.current = playbackPosition.current;
     setSaveError('');
-  }, [id, playbackPosition]);
+  }, [id]);
 
   const flush = useCallback(async () => {
     if (timer.current !== null) {
@@ -60,21 +53,19 @@ export function useProjectAutosave(id: string | null, data: Omit<ProjectData, 'p
     }
     const snapshot = latest.current;
     if (!snapshot.id) return;
-    const position = playbackPosition.current;
     const request = queue.current.catch(() => undefined).then(() => invoke<void>('save_project', {
       id: snapshot.id,
-      data: { ...snapshot.data, playbackPosition: position },
+      data: snapshot.data,
     }));
     queue.current = request;
     try {
       await request;
-      lastPlayback.current = position;
       setSaveError('');
     } catch (reason) {
       setSaveError(`Couldn't autosave project: ${String(reason)}`);
       throw reason;
     }
-  }, [playbackPosition]);
+  }, []);
 
   const schedule = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -109,11 +100,5 @@ export function useProjectAutosave(id: string | null, data: Omit<ProjectData, 'p
     };
   }, [flush]);
 
-  const recordPlayback = useCallback((seconds: number) => {
-    if (!Number.isFinite(seconds)) return;
-    playbackPosition.current = seconds;
-    if (latest.current.id && !latest.current.suspended && Math.abs(lastPlayback.current - seconds) >= 3 && timer.current === null) schedule();
-  }, [playbackPosition, schedule]);
-
-  return { flush, recordPlayback, saveError };
+  return { flush, saveError };
 }

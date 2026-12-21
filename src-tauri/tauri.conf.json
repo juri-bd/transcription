@@ -10,12 +10,6 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "security": {
-      "assetProtocol": {
-        "enable": true,
-        "scope": []
-      }
-    },
     "windows": [
       {
         "title": "Transcription",
@@ -27,6 +21,11 @@
     ]
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ]
   }
 }
